@@ -1,6 +1,11 @@
 <!DOCTYPE html>
 <html lang="zh">
 <head>
+<script>
+window.__JSERR = [];
+window.addEventListener('error', function(e){ window.__JSERR.push((e.message||'') + ' @' + (e.filename||'') + ':' + (e.lineno||0)); });
+window.addEventListener('unhandledrejection', function(e){ window.__JSERR.push('PROMISE: ' + (e.reason && e.reason.message || e.reason)); });
+</script>
 <meta charset="utf-8">
 <title>走廊 · 程序化生成的恐怖场景</title>
 <style>
@@ -115,6 +120,10 @@
       font-size:12px;letter-spacing:1px;color:#ffd9a0;background:rgba(10,8,4,.72);
       border:1px solid rgba(255,200,120,.35);border-radius:20px;padding:5px 14px;
       display:none;pointer-events:none}
+    #ghostTint{position:fixed;inset:0;pointer-events:none;z-index:7;opacity:0;transition:opacity .5s;
+    background:radial-gradient(ellipse 55% 52% at 50% 50%,
+      rgba(140,0,0,0) 0%, rgba(140,0,0,0) 55%,
+      rgba(120,4,4,.10) 72%, rgba(96,0,0,.20) 88%, rgba(70,0,0,.32) 100%);}
     #ghostTag{position:fixed;left:50%;top:18px;transform:translateX(-50%);z-index:8;font-size:11px;
             letter-spacing:.34em;color:rgba(255,126,116,.8);opacity:0;transition:opacity .3s}
 
@@ -179,6 +188,7 @@
 <div id="blind"></div>
 <div id="prompt"></div>
 <div id="items"></div>
+<div id="ghostTint"></div>
 <div id="ghostTag">鬼 视 角</div>
 <div id="lockHint">鼠标未锁定 · 点一下画面</div>
 <div id="ui"><div class="box">
@@ -204,7 +214,7 @@
     <h2>游戏模式</h2>
     <div class="campRow">
       <button class="campPick" id="pickSingle">单人模式<small>另一侧由 AI 控制</small></button>
-      <button class="campPick" id="pickMulti">多人模式<small>4 人联机（开发中）</small></button>
+      <button class="campPick" id="pickMulti">多人模式<small>1 鬼 + 4 人 · 大厅抢位</small></button>
     </div>
     <div class="hint">单人：你当人 → 鬼由 AI 追击；你当鬼 → 4 个 AI 人类躲藏</div>
     <button class="btn back" data-back="1">返回</button>
@@ -277,7 +287,7 @@
   <div class="view" id="pWin">
     <h2 id="winTitle">你逃出去了</h2>
     <p class="hint" id="winHint">按下面的按钮重新开始</p>
-    <button class="btn primary" onclick="location.reload()" id="winBtn">再来一次</button>
+    <button class="btn primary" id="winBtn">返回主菜单</button>
   </div>
 
   <div class="view" id="pBye">
@@ -286,11 +296,12 @@
   </div>
 </div>
 <div id="loadMask"><div>加 载 中</div><div class="bar"><i></i></div></div></div>
-<script src="three.global.js"></script>
-<script src="config.js"></script>
-<script src="net.js"></script>
-<script src="maps.js?v=1"></script>
-<script src="level.js"></script>
+<script src="three.global.js?v=20261025"></script>
+<script src="config.js?v=20261025"></script>
+<script src="net.js?v=20261031"></script>
+<script src="lobby.js?v=20261025"></script>
+<script src="maps.js?v=20261025"></script>
+<script src="level.js?v=20261025"></script>
 <script>document.write('<script src="game.editor.js?t='+Date.now()+'"><\/script>');</script>
 </body>
 </html>

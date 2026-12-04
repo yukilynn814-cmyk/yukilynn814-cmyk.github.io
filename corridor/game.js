@@ -1,13 +1,3 @@
-// ===== 固定 8 张地图：每局随机选一张（maps.js 由关卡编辑器导出）=====
-(function(){
-  try{
-    if(window.GAME_MAPS && window.GAME_MAPS.length){
-      const i = (Math.random()*window.GAME_MAPS.length)|0;
-      window.LEVEL_DATA = window.GAME_MAPS[i];
-      window.__MAP_INDEX = i;
-    }
-  }catch(e){}
-})();
 /* ===== 数值表：来自 config.js（编辑器生成），没有就用默认值 ===== */
 const CFG = Object.assign({
   "地图":{走廊宽:4.2, 层高:2.85, 总长:40, 总宽:32},
@@ -194,9 +184,6 @@ const RING_LEN = 4*(CX+CZ);     // 绕外围一圈的长度
 const LEN = RING_LEN;           // 兼容旧引用
 
 const WALL_T = 0.30;            // 墙厚（碰撞和模型一致）
-// 迷宫模式：level.js 里有「墙体」就完全按编辑器数据建图，老环廊逻辑全部跳过
-const MAZE = !!(window.LEVEL_DATA && Array.isArray(window.LEVEL_DATA.墙体) && window.LEVEL_DATA.墙体.length > 0);
-window.MAZE = MAZE;
 const DOOR_W = 1.10, DOOR_H = 2.06;   // 门洞尺寸
 const PR = 0.30;                // 玩家碰撞半径
 const WALLS = [];               // 碰撞用的墙 AABB 列表
@@ -238,21 +225,7 @@ const CORR_RECTS = [
 ];
 // 房间门：随机挑一面「贴着走廊」的墙，开在这面墙的正中
 const ROOM_DOORS = [];
-function faceFromRot(rot){
-  const r = ((rot % (Math.PI*2)) + Math.PI*2) % (Math.PI*2);
-  if(Math.abs(r - Math.PI/2) < 0.35) return 'x1';
-  if(Math.abs(r - Math.PI*1.5) < 0.35) return 'x0';
-  if(r < 0.35 || r > Math.PI*2-0.35) return 'z0';
-  return 'z1';
-}
-if(MAZE){
-  (window.LEVEL_DATA.房间门 || []).forEach(function(d){
-    const face = faceFromRot(d.rot);
-    ROOM_DOORS.push({ room:null, face:face, x:d.x, z:d.z, rotY:d.rot,
-                      open:false, t:0, target:0, hinge:null });
-  });
-}
-for(const r of (MAZE ? [] : ROOMS)){
+for(const r of ROOMS){
   const faces=[];
   if(r.x0 > -IX+1e-3) faces.push('x0');
   if(r.x1 <  IX-1e-3) faces.push('x1');
@@ -515,8 +488,6 @@ const MAP = (function(){
   }
   return { faceX, faceZ, doors };
 })();
-if(MAZE && MAP && MAP.doors) MAP.doors.length = 0;   // 迷宫模式不要环廊随机假门
-
 window.MAP = MAP;
 
 // —— 外墙：由 MAP.doors 决定在哪里开洞 ——
@@ -537,82 +508,6 @@ function outerWall(alongX, fixed, a0, a1){
   }
   if(a1>cur) mk(cur,a1);
 }
-
-// ================= 迷宫模式：按 level.js 的「墙体 / 房间门」建图 =================
-function buildMazeWalls(){
-  const segs  = (window.LEVEL_DATA && window.LEVEL_DATA.墙体) || [];
-  const doors = (window.LEVEL_DATA && window.LEVEL_DATA.房间门) || [];
-  if(!segs.length) return;
-
-  // 地图包围盒
-  let mnx=1e9, mxx=-1e9, mnz=1e9, mxz=-1e9;
-  for(const s of segs){
-    mnx=Math.min(mnx,s.x0,s.x1); mxx=Math.max(mxx,s.x0,s.x1);
-    mnz=Math.min(mnz,s.z0,s.z1); mxz=Math.max(mxz,s.z0,s.z1);
-  }
-  window.MAZE_BOUNDS = { x0:mnx, x1:mxx, z0:mnz, z1:mxz };
-
-  const pad = 0.12;
-  // 四面外墙
-  wallRun(mnx-pad, mnz-pad, mxx+pad, mnz-pad);
-  wallRun(mnx-pad, mxz+pad, mxx+pad, mxz+pad);
-  wallRun(mnx-pad, mnz-pad, mnx-pad, mxz+pad);
-  wallRun(mxx+pad, mnz-pad, mxx+pad, mxz+pad);
-
-  const mk = function(x0,z0,x1,z1){
-    const alongX = Math.abs(x1-x0) >= Math.abs(z1-z0);
-    if(alongX) wallBox(Math.min(x0,x1), z0, Math.max(x0,x1), z0, 0, H, true);
-    else       wallBox(x0, Math.min(z0,z1), x0, Math.max(z0,z1), 0, H, true);
-  };
-
-  for(const s of segs){
-    // 斜墙（编辑器里可以 360° 画）：碰撞用小方块沿线段铺，视觉用旋转盒子
-    const adx = s.x1 - s.x0, adz = s.z1 - s.z0;
-    if(Math.abs(adx) > 0.06 && Math.abs(adz) > 0.06){
-      const L = Math.hypot(adx, adz);
-      const n = Math.max(1, Math.ceil(L/0.30));
-      for(let k=0;k<n;k++){
-        const t = (k+0.5)/n;
-        const x = s.x0 + adx*t, z = s.z0 + adz*t;
-        WALLS.push({ x0:x-0.17, x1:x+0.17, z0:z-0.17, z1:z+0.17 });
-      }
-      try{
-        const mesh = new THREE.Mesh(new THREE.BoxGeometry(L, H, WALL_T), wallMat);
-        mesh.position.set((s.x0+s.x1)/2, H/2, (s.z0+s.z1)/2);
-        mesh.rotation.y = -Math.atan2(adz, adx);
-        mesh.castShadow = true; mesh.receiveShadow = true;
-        scene.add(mesh);
-      }catch(e){}
-      continue;
-    }
-    const alongX = Math.abs(s.x1-s.x0) >= Math.abs(s.z1-s.z0);
-    const a0 = alongX ? Math.min(s.x0,s.x1) : Math.min(s.z0,s.z1);
-    const a1 = alongX ? Math.max(s.x0,s.x1) : Math.max(s.z0,s.z1);
-    const f  = alongX ? s.z0 : s.x0;
-
-    // 这堵墙上有没有门要开洞
-    const gaps = doors.filter(function(d){
-      return alongX
-        ? (Math.abs(d.z - f) < 0.32 && d.x > a0-0.25 && d.x < a1+0.25)
-        : (Math.abs(d.x - f) < 0.32 && d.z > a0-0.25 && d.z < a1+0.25);
-    }).map(function(d){
-      return { c: alongX ? d.x : d.z, w: HOLE_W };
-    }).sort(function(p,q){ return p.c-q.c; });
-
-    let cur = a0;
-    for(const g of gaps){
-      const g0 = g.c - g.w/2, g1 = g.c + g.w/2;
-      if(g0 > cur + 1e-3) mk(alongX?cur:f, alongX?f:cur, alongX?g0:f, alongX?f:g0);
-      // 门楣（不挡路）
-      if(alongX) wallBox(g0, f, g1, f, DOOR_H, H, false);
-      else       wallBox(f, g0, f, g1, DOOR_H, H, false);
-      cur = Math.max(cur, g1);
-    }
-    if(a1 > cur + 1e-3) mk(alongX?cur:f, alongX?f:cur, alongX?a1:f, alongX?f:a1);
-  }
-}
-
-if(!MAZE){
 outerWall(true,  -HZ, -HX, HX);
 outerWall(true,   HZ, -HX, HX);
 outerWall(false, -HX, -HZ, HZ);
@@ -642,12 +537,9 @@ for(const r of ROOMS){
   if(r.z0 > -IZ+1e-3) wallRun(r.x0,r.z0,r.x1,r.z0, d.face==='z0'?{c:r.cx,w:DOOR_W}:null);
   if(r.z1 <  IZ-1e-3) wallRun(r.x0,r.z1,r.x1,r.z1, d.face==='z1'?{c:r.cx,w:DOOR_W}:null);
 }
-}
-if(MAZE) buildMazeWalls();
-
 
 // 墙脚的踢脚线（一圈，加深轮廓）
-if(!MAZE) for(const s of PATH.segs){
+for(const s of PATH.segs){
   const mx=s.x+s.dx*s.len/2, mz=s.z+s.dz*s.len/2;
   for(const sgn of [-1,1]){
     const ox=s.dz*(W/2-.055)*sgn, oz=-s.dx*(W/2-.055)*sgn;
@@ -660,7 +552,7 @@ if(!MAZE) for(const s of PATH.segs){
 }
 
 /* ---------- 4c. 墙上的竖向接缝板 ---------- */
-if(!MAZE){
+{
   const n=Math.floor(RING_LEN/CELL);
   const im=new THREE.InstancedMesh(new THREE.BoxGeometry(.07,H,.10), darkMat, n*2);
   const m4=new THREE.Matrix4(), q=new THREE.Quaternion(), e=new THREE.Euler(),
@@ -769,19 +661,6 @@ function addDoorAt(px,pz,rotY,openAngle){
   for(const md of MAP.doors){
     const p = atPath(md.d);
     addDoorAt(md.x, md.z, Math.atan2(-p.nx,-p.nz), 0);
-  }
-  // 迷宫模式：假门/躲藏门只认编辑器数据（25 扇）
-  if(MAZE){
-    for(const hd of (window.LEVEL_DATA.躲藏门 || [])){
-      let nx = hd.nx, nz = hd.nz;
-      if(nx === undefined || nz === undefined){
-        const r = hd.rot || 0;
-        nx = Math.sin(r); nz = Math.cos(r);
-      }
-      const L = Math.hypot(nx, nz) || 1;
-      nx /= L; nz /= L;
-      addDoorAt(hd.x, hd.z, Math.atan2(-nx, -nz), 0);
-    }
   }
 }
 
@@ -1034,37 +913,17 @@ const coneMat=new THREE.MeshBasicMaterial({
 });
 // 灯位：环廊 + 四条内区走廊，全部按中心线采样
 const NET=[];
-const LAMPS=[];
-if(MAZE){
-  // 迷宫模式：在可走区域按 6.4 米网格撒灯，灯绝不落在墙里
-  const b = window.MAZE_BOUNDS || {x0:-28,x1:28,z0:-22,z1:22};
-  const freeAt = function(x,z){
-    for(const w of WALLS){
-      if(x > w.x0-1.0 && x < w.x1+1.0 && z > w.z0-1.0 && z < w.z1+1.0) return false;
-    }
-    return true;
-  };
-  for(let x=b.x0+3.2; x<=b.x1-3.2; x+=6.4){
-    for(let z=b.z0+3.2; z<=b.z1-3.2; z+=6.4){
-      if(freeAt(x,z)) LAMPS.push({x:x, z:z, rotY:0});
-    }
-  }
-} else {
-  for(const s of PATH.segs) NET.push(s);
-  for(const x of VX) NET.push({x, z:-IZ, dx:0, dz:1, len:2*IZ});
-  for(const z of HY) NET.push({x:-IX, z, dx:1, dz:0, len:2*IX});
-  for(const s of NET){
-    for(let d=2.6; d<s.len-1.2; d+=6.4){
-      LAMPS.push({x:s.x+s.dx*d, z:s.z+s.dz*d, rotY: Math.abs(s.dx)>0.5 ? Math.PI/2 : 0});
-    }
-  }
-}
-for(const p of LAMPS){
-  const rotY = p.rotY || 0;
+for(const s of PATH.segs) NET.push(s);
+for(const x of VX) NET.push({x, z:-IZ, dx:0, dz:1, len:2*IZ});
+for(const z of HY) NET.push({x:-IX, z, dx:1, dz:0, len:2*IX});
+for(const s of NET){
+  for(let d=2.6; d<s.len-1.2; d+=6.4){
+  const p={x:s.x+s.dx*d, z:s.z+s.dz*d};
+  const rotY = Math.abs(s.dx)>0.5 ? Math.PI/2 : 0;
   const slot=new THREE.Mesh(new THREE.BoxGeometry(1.18,.07,.34), darkMat);
   slot.position.set(p.x, H-.04, p.z); slot.rotation.y=rotY; scene.add(slot);
 
-  const lit = R()<(MAZE?0.72:0.5);
+  const lit = R()<0.5;
   const panelMat=new THREE.MeshStandardMaterial({
     color: lit?0xdfe6ee:0x30343c, emissive: lit?0xf2f6ff:0x000000,
     emissiveIntensity: lit?1.4:0, roughness:.5
@@ -1075,13 +934,14 @@ for(const p of LAMPS){
   scene.add(panel);
 
   if(lit){
-    const pl=new THREE.PointLight(0xc6dce6, MAZE?78:56, MAZE?16:13, 1.85);
+    const pl=new THREE.PointLight(0xc6dce6, 56, 13, 1.85);
     pl.position.set(p.x+rr(-.16,.16), H-.24, p.z+rr(-.16,.16));
     pl.userData.base=62;
     scene.add(pl); lightPts.push(pl);
     const cone=new THREE.Mesh(new THREE.ConeGeometry(.78, H-.16, 14, 1, true), coneMat);
     cone.position.set(pl.position.x, (H-.16)/2, pl.position.z);
     scene.add(cone);
+  }
   }
 }
 // 顶部两根管道：沿四条边各拉一段，转角用吊顶盒子盖住接缝
@@ -1772,122 +1632,7 @@ function losBlocked(x0,z0,x1,z1){
   return false;
 }
 // 走廊上的随机点（一半在外围环廊，一半在内区四条走廊）
-
-// ===== 连通性：保证出生点不会被封在独立小房间里 =====
-// 用与寻路同样的规则（门可以推开 → 不算障碍）做一次洪水填充，
-// 取"含出口 + 含钥匙柜"的那个连通区当可玩区，玩家和鬼都只在这个区里出生。
-function mazePlayRegion(){
-  if(window.__MAZE_REGION) return window.__MAZE_REGION;
-  const b = window.MAZE_BOUNDS || {x0:-28,x1:28,z0:-22,z1:22};
-  const cell = 0.55, R = 0.34;
-  const nx = Math.max(2, Math.ceil((b.x1-b.x0)/cell));
-  const nz = Math.max(2, Math.ceil((b.z1-b.z0)/cell));
-  const N = nx*nz;
-  const blocked = new Uint8Array(N);
-  // 门的碰撞盒不算障碍
-  const doorCols = new Set();
-  try{ for(const d of ROOM_DOORS) if(d && d.col) doorCols.add(d.col); }catch(e){}
-  for(let iz=0; iz<nz; iz++){
-    for(let ix=0; ix<nx; ix++){
-      const x = b.x0 + (ix+0.5)*cell, z = b.z0 + (iz+0.5)*cell;
-      let bl = !(x > b.x0+0.2 && x < b.x1-0.2 && z > b.z0+0.2 && z < b.z1-0.2);
-      if(!bl){
-        for(const w of WALLS){
-          if(w.top != null && w.top <= 0.75) continue;
-          if(doorCols.has(w)) continue;
-          if(x > w.x0-R && x < w.x1+R && z > w.z0-R && z < w.z1+R){ bl = true; break; }
-        }
-      }
-      blocked[iz*nx+ix] = bl ? 1 : 0;
-    }
-  }
-  // 洪水填充
-  const comp = new Int32Array(N).fill(-1);
-  const sizes = [];
-  const q = new Int32Array(N);
-  let cid = 0;
-  for(let i=0;i<N;i++){
-    if(blocked[i] || comp[i] !== -1) continue;
-    let head=0, tail=0; q[tail++]=i; comp[i]=cid; let sz=0;
-    while(head<tail){
-      const cur=q[head++]; sz++;
-      const cx=cur%nx, cz=(cur-cx)/nx;
-      const nb=[cx>0?cur-1:-1, cx<nx-1?cur+1:-1, cz>0?cur-nx:-1, cz<nz-1?cur+nx:-1];
-      for(const n2 of nb){
-        if(n2<0 || blocked[n2] || comp[n2]!==-1) continue;
-        comp[n2]=cid; q[tail++]=n2;
-      }
-    }
-    sizes.push(sz); cid++;
-  }
-  // 给每个连通区打分：含出口 +5，含钥匙柜 +3，面积按比例
-  const score = new Int32Array(sizes.length);
-  const cellOf = function(x,z){
-    const ix = Math.floor((x-b.x0)/cell), iz = Math.floor((z-b.z0)/cell);
-    if(ix<0||iz<0||ix>=nx||iz>=nz) return -1;
-    return comp[iz*nx+ix];
-  };
-  // 出口门在墙上，格子本身可能是"不可走"，要往周围找最近的可行走格再给它所属区域加分
-  const compNear = function(x,z){
-    const base = cellOf(x,z);
-    if(base >= 0) return base;
-    for(let r=1; r<=10; r++){
-      for(let dz=-r; dz<=r; dz++){
-        for(let dx=-r; dx<=r; dx++){
-          if(Math.max(Math.abs(dx),Math.abs(dz)) !== r) continue;
-          const c = cellOf(x + dx*cell, z + dz*cell);
-          if(c >= 0) return c;
-        }
-      }
-    }
-    return -1;
-  };
-  try{ for(const e of (window.EXITS||[])){ const c=compNear(e.x,e.z); if(c>=0) score[c]+=5; } }catch(e){}
-  try{
-    for(const c of CABINETS){
-      let nearKey = false;
-      for(const kp of (window.LEVEL_DATA && LEVEL_DATA.钥匙点) || []){
-        if(Math.hypot(kp.x-c.x, kp.z-c.z) < 3) nearKey = true;
-      }
-      if(nearKey){ const cc=compNear(c.x,c.z); if(cc>=0) score[cc]+=3; }
-    }
-  }catch(e){}
-  let best = -1, bs = -1;
-  for(let i=0;i<sizes.length;i++){
-    const s2 = score[i]*1000 + sizes[i];
-    if(s2 > bs){ bs = s2; best = i; }
-  }
-  const region = { comp, nx, nz, cell, x0:b.x0, z0:b.z0, best, sizes, score };
-  window.__MAZE_REGION = region;
-  return region;
-}
-// 在可玩连通区里随机取一个点
-function mazePickInRegion(minDistFrom, fx, fz){
-  const r = mazePlayRegion();
-  if(r.best < 0) return null;
-  const N = r.nx*r.nz;
-  let best = null, bestScore = -1;
-  for(let tries=0; tries<900; tries++){
-    const i = (Math.random()*N)|0;
-    if(r.comp[i] !== r.best) continue;
-    const ix = i % r.nx, iz = (i - ix)/r.nx;
-    const x = r.x0 + (ix+0.5)*r.cell, z = r.z0 + (iz+0.5)*r.cell;
-    if(minDistFrom && fx !== undefined){
-      if(Math.hypot(x-fx, z-fz) < minDistFrom) continue;
-      return {x:x, z:z};                       // 只要够远，直接要
-    }
-    const sc = Math.random();
-    if(sc > bestScore){ bestScore = sc; best = {x:x, z:z}; }
-  }
-  return best;
-}
-
 function randomSpawnPoint(){
-  if(MAZE){
-    // 只在"和出口/钥匙连在一起"的那片区域里出生，绝不会被小房间关死
-    const p = mazePickInRegion();
-    if(p) return p;
-  }
   if(Math.random()<0.5){
     const p=atPath(Math.random()*RING_LEN);
     const t=rr(-W/2+PR+0.25, W/2-PR-0.25);
@@ -1965,35 +1710,45 @@ const ghost = new THREE.Group();
 
 // —— 安全出口：刷新在鬼附近 14 米内，避开转角 ——
 // 固定位置：从鬼出生点往走廊前方找第一个"离所有门 3 米以上"的点
-// ===== 安全出口：样式统一，位置由 level.js 的「安全出口」决定（迷宫模式） =====
-window.EXITS = [];
-function exitDoorAt(px, pz, nx, nz){
-  const rotY = Math.atan2(-nx, -nz);
-  addDoorAt(px, pz, rotY, 0);
-  try{ DOORS[DOORS.length-1].kind = 'exit'; }catch(e){}   // 标记：出口门（不给躲、不给鬼检视）
-  // 绿色 EXIT 牌
+let EXIT_D = null;
+for(let k=0;k<120;k++){
+  const d = (GHOST_D + 5.0 + k*0.5) % RING_LEN;
+  if(cornerDist(d) < 3.2) continue;
+  const pp = atPath(d);
+  const wx = pp.x + pp.nx*(W/2-0.15), wz = pp.z + pp.nz*(W/2-0.15);
+  if(!doorsClearWorld(wx, wz, 3.0)) continue;
+  EXIT_D = d; break;
+}
+if(EXIT_D === null) EXIT_D = (GHOST_D + 9) % RING_LEN;
+const EXIT_P = atPath(EXIT_D);
+const EXIT_WALL = { x: EXIT_P.x + EXIT_P.nx*(W/2-0.15), z: EXIT_P.z + EXIT_P.nz*(W/2-0.15) };
+{
+  addDoorAt(EXIT_WALL.x, EXIT_WALL.z, Math.atan2(-EXIT_P.nx,-EXIT_P.nz), 0);   // 门（关着）
+  // 绿色安全出口牌
   const c=canvasOf(256), cx2=c.getContext('2d');
   cx2.fillStyle='#02140a'; cx2.fillRect(0,0,256,256);
   cx2.fillStyle='#39e07c'; cx2.font='bold 96px sans-serif';
   cx2.textAlign='center'; cx2.textBaseline='middle';
   cx2.fillText('EXIT', 128, 128);
+  const tx=new THREE.CanvasTexture(c); tx.colorSpace=THREE.SRGBColorSpace;
   const tx2=new THREE.CanvasTexture(c); tx2.colorSpace=THREE.SRGBColorSpace;
   const sign=new THREE.Mesh(new THREE.PlaneGeometry(0.86,0.86),
     new THREE.MeshBasicMaterial({map:tx2, transparent:true, side:THREE.DoubleSide}));
-  sign.position.set(px - nx*0.34, 2.70, pz - nz*0.34);
-  sign.rotation.y = rotY;
+  sign.position.set(EXIT_P.x + EXIT_P.nx*(W/2-.34), 2.70, EXIT_P.z + EXIT_P.nz*(W/2-.34));
+  sign.rotation.y = Math.atan2(-EXIT_P.nx,-EXIT_P.nz);
   scene.add(sign);
-  // 绿光
+  // 出口的绿光（远远就能看见"有救了"）
   const gl2=new THREE.PointLight(0x48d18c, 14, 9, 1.9);
-  gl2.position.set(px - nx*1.1, 2.3, pz - nz*1.1);
+  gl2.position.set(EXIT_P.x + EXIT_P.nx*(W/2-1.1), 2.3, EXIT_P.z + EXIT_P.nz*(W/2-1.1));
   scene.add(gl2);
-  // 地面光环
+  // 地面上一圈发光标记
   const ring=new THREE.Mesh(new THREE.RingGeometry(.55,.72,24),
     new THREE.MeshBasicMaterial({color:0x2fd47f, transparent:true, opacity:.35, side:THREE.DoubleSide}));
   ring.rotation.x=-Math.PI/2;
-  ring.position.set(px - nx*1.0, .02, pz - nz*1.0);
+  ring.position.set(EXIT_P.x + EXIT_P.nx*(W/2-1.0), .02, EXIT_P.z + EXIT_P.nz*(W/2-1.0));
   scene.add(ring);
-  // 地面柔光
+
+  // 地面柔和绿光（软边，比细环醒目）：给玩家"出口在这边"的强提示
   const gc = canvasOf(256), gx2 = gc.getContext('2d');
   const gg = gx2.createRadialGradient(128,128,6,128,128,126);
   gg.addColorStop(0.00,'rgba(70,255,160,0.85)');
@@ -2007,36 +1762,11 @@ function exitDoorAt(px, pz, nx, nz){
       depthWrite:false, blending:THREE.AdditiveBlending, toneMapped:false}));
   glow.rotation.x = -Math.PI/2;
   glow.scale.set(4.6,4.6,1);
-  glow.position.set(px - nx*1.35, .035, pz - nz*1.35);
+  glow.position.set(EXIT_P.x + EXIT_P.nx*(W/2-1.35), .035, EXIT_P.z + EXIT_P.nz*(W/2-1.35));
   glow.renderOrder = 3;
   scene.add(glow);
-  return {x:px, z:pz, nx:nx, nz:nz};
 }
-
-let EXIT_D = null;
-if(MAZE && window.LEVEL_DATA && Array.isArray(LEVEL_DATA.安全出口) && LEVEL_DATA.安全出口.length){
-  for(const ex of LEVEL_DATA.安全出口){
-    const r = ex.rot || 0;
-    const nx = Math.sin(r), nz = Math.cos(r);      // 朝外的法线
-    window.EXITS.push(exitDoorAt(ex.x, ex.z, nx, nz));
-  }
-  window.EXIT_INFO = { x: window.EXITS[0].x, z: window.EXITS[0].z, all: window.EXITS };
-} else {
-  for(let k=0;k<120;k++){
-    const d = (GHOST_D + 5.0 + k*0.5) % RING_LEN;
-    if(cornerDist(d) < 3.2) continue;
-    const pp = atPath(d);
-    const wx = pp.x + pp.nx*(W/2-0.15), wz = pp.z + pp.nz*(W/2-0.15);
-    if(!doorsClearWorld(wx, wz, 3.0)) continue;
-    EXIT_D = d; break;
-  }
-  if(EXIT_D === null) EXIT_D = (GHOST_D + 9) % RING_LEN;
-  const EXIT_P = atPath(EXIT_D);
-  const EXIT_WALL = { x: EXIT_P.x + EXIT_P.nx*(W/2-0.15), z: EXIT_P.z + EXIT_P.nz*(W/2-0.15) };
-  const rec = exitDoorAt(EXIT_WALL.x, EXIT_WALL.z, EXIT_P.nx, EXIT_P.nz);
-  window.EXITS.push(rec);
-  window.EXIT_INFO = { d:EXIT_D, x:EXIT_WALL.x, z:EXIT_WALL.z, ghostD:GHOST_D, playerD:PLAYER_D };
-}
+window.EXIT_INFO = { d:EXIT_D, x:EXIT_WALL.x, z:EXIT_WALL.z, ghostD:GHOST_D, playerD:PLAYER_D };
 
 /* ================= 2.0：柜子 / 架子 / 道具 / 交互 / 鬼视角 ================= */
 const CABINETS=[], SHELVES=[], ITEMS=[], PROJECTILES=[];
@@ -2106,7 +1836,6 @@ function toggleDrawer(rec){
   if(!rec || !rec.drawers) return;
   const d = rec.drawers.find(function(x){ return !x.open; });
   if(d){
-    try{ SFX.play('cabinetOpen'); }catch(e){}
     d.open = true;
     if(d.item){
       d.item.hidden = false;
@@ -2250,55 +1979,7 @@ function spawnRoundItems(){
   shuffleArr(anchors);
   for(let i=0;i<Math.min(2, anchors.length);i++) placeItem('shoe', anchors[i]);
 }
-function nearestCabinet(x,z,used){
-  let best=null, bd=1e9;
-  for(const c of CABINETS){
-    if(used && used.has(c)) continue;
-    const d = Math.hypot(c.x-x, c.z-z);
-    if(d < bd){ bd=d; best=c; }
-  }
-  return best;
-}
-function nearestShelf(x,z){
-  let best=null, bd=1e9;
-  for(const sh of SHELVES){
-    const d = Math.hypot(sh.x-x, sh.z-z);
-    if(d < bd){ bd=d; best=sh; }
-  }
-  return best;
-}
-function spawnRoundItemsMaze(){
-  const pts = (window.LEVEL_DATA && LEVEL_DATA.道具点) || [];
-  const usedCabs = new Set();
-  for(const p of pts){
-    if(p.kind === 'ink'){
-      const c = nearestCabinet(p.x, p.z, usedCabs);
-      if(!c) continue;
-      const free = c.drawers.filter(function(d){ return !d.item; });
-      if(!free.length) continue;
-      const d = free[free.length-1];
-      const gg = makeItemMesh('ink');
-      gg.position.set(0, 0.02, 0.02); gg.visible = false;
-      gg.traverse(function(o){ if(o.isPointLight) o.intensity = 0; });
-      d.slide.add(gg);
-      const it = {kind:'ink', mesh:gg, taken:false, hidden:true, drawer:d};
-      ITEMS.push(it); ITEM_HIT.push({mesh:gg, item:it});
-      d.item = it; usedCabs.add(c);
-    } else if(p.kind === 'shoe'){
-      const sh = nearestShelf(p.x, p.z);
-      if(!sh || !sh.anchors || !sh.anchors.length) continue;
-      const a = sh.anchors[(Math.random()*sh.anchors.length)|0];
-      if(a.userData && a.userData.__item) continue;
-      placeItem('shoe', a);
-      try{ a.userData.__item = true; }catch(e){}
-    }
-  }
-}
-if(MAZE && window.LEVEL_DATA && Array.isArray(LEVEL_DATA.道具点) && LEVEL_DATA.道具点.length){
-  spawnRoundItemsMaze();
-} else {
-  spawnRoundItems();
-}
+spawnRoundItems();
 
 // —— 准心瞄准：距离 + 夹角（不用射线，便宜且够准）——
 const _aimDir=new THREE.Vector3(), _aimPos=new THREE.Vector3();
@@ -2754,10 +2435,6 @@ function hitPlayer(){
 function applyHit(){
   if(GV.on) return;
   if(DEAD) return;
-  // 硬保底：两次砍中至少间隔 2.8 秒（不管是 AI 鬼还是玩家鬼、也不管哪条代码路径触发）
-  const _now = performance.now();
-  if(_now - (window.__LAST_HIT_AT || 0) < 2800) return;
-  window.__LAST_HIT_AT = _now;
   // 躲柜子里被砍：立刻被拽到门外，马上能跑（不用等玩家自己按 E）
   try{ if(typeof HIDE !== 'undefined' && HIDE.hidden) forceOutOfHide(); }catch(e){}
   if(HURT_LV>=2) return;              // 掉腿状态下鬼不能再砍
@@ -2784,7 +2461,7 @@ function applyHit(){
     toastTip('左腿被砍断！你只能爬行，无法开门和开抽屉');
     // 单人模式：被砍两刀直接判负
     if(AI.mode==='single' && AI.role==='human'){
-      DEAD = true; try{ SFX.play('playerDie'); }catch(e){} try{ SFX.play('playerDie'); }catch(e){}
+      DEAD = true;
       if(ghost.userData.body) ghost.userData.body.root.visible = true;
       showDead();
     }
@@ -2809,7 +2486,6 @@ function scream(){ try{ Sound.scream(); }catch(e){} }
 
 // —— 鬼跳脸 CG（1 秒，只给玩家看）——
 function jumpScare(){
-  try{ if(SFX.play('jumpScare')){ /* 已播真实跳脸音 */ } }catch(e){}
   if(!STARTED || DEAD) return;          // 回主界面 / 已经死了：绝对不再弹脸
   let el = document.getElementById('jumpScare');
   if(!el){
@@ -3254,8 +2930,10 @@ function paintMenuBackdrop(){
     x.drawImage(MENU_BG, (W-dw)/2, (H-dh)/2, dw, dh);
     return;
   }
-  // 底：脏墙
-  x.fillStyle='#171c22'; x.fillRect(0,0,W,H);
+  // 照片未加载完成时只显示纯黑，绝不手绘兜底鬼（余老大：旧手绘鬼不许再出现）
+  x.fillStyle='#000'; x.fillRect(0,0,W,H);
+  return;
+  /* —— 以下手绘兜底已停用 ——
   for(let i=0;i<9000;i++){
     const px=Math.random()*W, py=Math.random()*H, v=Math.random();
     x.fillStyle='rgba('+(55+v*95|0)+','+(58+v*92|0)+','+(60+v*88|0)+','+(0.10+v*0.30)+')';
@@ -3455,21 +3133,12 @@ function paintMenuBackdrop(){
   const vg=x.createRadialGradient(W*0.5,H*0.45,H*0.05,W*0.5,H*0.5,H*0.85);
   vg.addColorStop(0,'rgba(0,0,0,.05)'); vg.addColorStop(0.55,'rgba(0,0,0,.38)'); vg.addColorStop(1,'rgba(0,0,0,.86)');
   x.fillStyle=vg; x.fillRect(0,0,W,H);
-}
+  // 手绘兜底结束 */
+  }
 
 
 // 把上一局残留的遮罩/提示全部清干净（回菜单、死亡、重开都要调）
-function resetInventory(){
-  try{ INV.ink = 0; INV.shoe = 0; }catch(e){}
-  try{ BAG = false; const b=document.getElementById('bag'); if(b) b.classList.remove('on'); }catch(e){}
-  try{ clearKeys(); }catch(e){}
-  try{ PLAYER_HAS_KEY = false; KEYS_TAKEN = 0; }catch(e){}
-  try{ PROJECTILES.length = 0; }catch(e){}
-  try{ updateKeyHud(); }catch(e){}
-  try{ const it=document.getElementById('items'); if(it) it.style.display='none'; }catch(e){}
-}
 function clearTransient(){
-  try{ resetInventory(); }catch(e){}
   try{
     const js = document.getElementById('jumpScare');
     if(js){ js.classList.remove('on'); js.style.opacity='0'; }
@@ -3506,7 +3175,6 @@ function showDefeat(){
   window.__defeatT = setTimeout(backToMenu, 5000);
 }
 function backToMenu(){
-  try{ SFX.stopAll(); SFX.music('ambience', false); SFX.music('menuMusic', true); }catch(e){}
   clearTimeout(window.__defeatT);
   if(document.pointerLockElement) document.exitPointerLock();
   // —— 回主菜单＝这一局直接作废，全部重置 ——
@@ -3521,13 +3189,6 @@ function backToMenu(){
   if(typeof GHOST_WON !== 'undefined') GHOST_WON = false;
   setTimeout(function(){ try{ if(!STARTED && GV.on) toggleGhostView(); }catch(e){} }, 150);
   clearTransient();
-  // 游戏内 HUD 一律收起来：钥匙提示、体力条、鬼标记、雷达、准心
-  try{
-    const hideIds = ['items','hud','ghostTag','elRadar','lockHint','tapToPlay'];
-    for(const id of hideIds){ const el=document.getElementById(id); if(el) el.style.display='none'; }
-    if(typeof elRadar!=='undefined' && elRadar) elRadar.style.display='none';
-    if(typeof switchHUD==='function') switchHUD(false);
-  }catch(e){}
   showView('pMain');
   MENU_ANIM.intro = 0; MENU_ANIM.stareT = 0; MENU_ANIM.stare = 0; MENU_ANIM.turnT = 0; MENU_ANIM.turn = 0;
   MENU_ANIM.swT = 0; MENU_ANIM.sw = 0;
@@ -3577,10 +3238,7 @@ function ghostCheck(){
   let cab = null, kind = null;
   const aim = aimTarget();
   if(aim && aim.kind === 'cabinet'){ cab = aim.ref; kind = 'cabinet'; }
-  if(!cab && typeof DOORS!=='undefined'){
-    const dr = nearestDoor();
-    if(dr && dr.kind !== 'exit'){ cab = dr; kind = 'door'; }
-  }
+  if(!cab){ const dr = nearestDoor(); if(dr){ cab = dr; kind = 'door'; } }
   if(!cab){ const rd = nearestRoomDoor(); if(rd){ cab = rd; kind = 'roomdoor'; } }
   if(!cab){ toastTip('对准柜子或门按 E 检查'); return; }
 
@@ -3712,7 +3370,7 @@ const GHOST_AURA = (()=>{
   mesh.renderOrder = 3;
   mesh.visible = false;
   scene.add(mesh);
-  return { mesh, radius: 6.4, mat: mesh.material };
+  return { mesh, radius: 3.2, mat: mesh.material };
 })();
 
 function updateGhostAura(dt, t){
@@ -3722,14 +3380,14 @@ function updateGhostAura(dt, t){
     if(GV.on || !STARTED || DEAD){ m.visible = false; return; }
     const dx = ghost.position.x - player.x, dz = ghost.position.z - player.z;
     const d = Math.hypot(dx, dz);
-    if(d > 24){ m.visible = false; return; }
+    if(d > 14){ m.visible = false; return; }
     m.visible = true;
     m.position.set(ghost.position.x, 0.03, ghost.position.z);
     const R = GHOST_AURA.radius * 2;         // 直径
     const pulse = 0.86 + Math.sin(t*4.2)*0.14;
     m.scale.set(R*pulse, R*pulse, 1);
-    const near = 1 - Math.min(1, Math.max(0, (d - 2) / 18));   // 2 米内最亮
-    GHOST_AURA.mat.opacity = 0.32 + near*0.58;
+    const near = 1 - Math.min(1, Math.max(0, (d - 2) / 12));   // 2 米内最亮
+    GHOST_AURA.mat.opacity = 0.18 + near*0.62;
   }catch(e){}
 }
 
@@ -3755,7 +3413,7 @@ function roomOfPoint(x, z){
 }
 function makeKeyMesh(color){
   const g = new THREE.Group();
-  const m = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 3.2, metalness: .55, roughness: .25 });   // 亮度提高一倍多
+  const m = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 1.5, metalness: .55, roughness: .25 });
   const ring = new THREE.Mesh(new THREE.TorusGeometry(.030, .009, 6, 12), m);
   ring.rotation.x = Math.PI/2; g.add(ring);
   const shaft = new THREE.Mesh(new THREE.BoxGeometry(.011,.011,.070), m);
@@ -3783,39 +3441,6 @@ function clearKeys(){
 function spawnKeys(n){
   clearKeys();
   const pool = [], usedRoom = new Set();
-  // 迷宫模式：直接按编辑器「钥匙点」找最近的柜子，一把一个
-  if(MAZE && window.LEVEL_DATA && Array.isArray(LEVEL_DATA.钥匙点) && LEVEL_DATA.钥匙点.length){
-    const usedC = new Set();
-    for(const kp of LEVEL_DATA.钥匙点){
-      if(pool.length >= n) break;
-      const c = nearestCabinet(kp.x, kp.z, usedC);
-      if(!c) continue;
-      const free = c.drawers.filter(function(d){ return !d.item; });
-      if(!free.length) continue;
-      usedC.add(c);
-      pool.push({ c:c, free:free });
-    }
-    for(let i=0;i<pool.length;i++){
-      const e = pool[i];
-      const d = e.free[e.free.length-1];
-      const mesh = makeKeyMesh(KEY_COLORS[i]);
-      mesh.position.set(0, 0.02, 0.02);
-      mesh.rotation.x = 0;
-      mesh.rotation.y = Math.random()*Math.PI*2;
-      mesh.scale.set(2.6, 2.6, 2.6);
-      mesh.visible = false;
-      mesh.traverse(function(o){ if(o.isPointLight) o.intensity = 0; });
-      d.slide.add(mesh);
-      const rec = { color:KEY_COLORS[i], name:KEY_NAMES[i], cab:e.c, drawer:d, mesh:mesh, taken:false };
-      const it  = { kind:'key', mesh:mesh, taken:false, hidden:true, drawer:d, key:rec };
-      d.item = it;
-      ITEMS.push(it);
-      ITEM_HIT.push({ mesh:mesh, item: it });
-      KEYS.push(rec);
-    }
-    updateKeyHud();
-    return;
-  }
   for(const c of CABINETS){
     const r = roomOfPoint(c.x, c.z);
     if(!r || usedRoom.has(r)) continue;
@@ -3902,8 +3527,7 @@ function showEndScreen(title, hint){
 function humanSideWin(reason){
   if(HUMANS_WON) return;
   HUMANS_WON = true;
-  if(AI.role === 'ghost'){ try{ SFX.play('gameOver'); }catch(e){} }
-  else { try{ Sound.scream && Sound.scream(); }catch(e){} }
+  try{ Sound.scream && Sound.scream(); }catch(e){}
   try{ showEndScreen('人类赢了', reason || '他们带着钥匙从安全门撤离了'); }catch(e){}
 }
 
@@ -3958,8 +3582,7 @@ function drawRadar(){
 
   // 假门（能藏人的门）
   try{
-    for(const dr of (typeof DOORS!=='undefined' ? DOORS : MAP.doors)){
-      if(dr.kind === 'exit') continue;
+    for(const dr of MAP.doors){
       const X=px(dr.x), Z=pz(dr.z);
       rctx.fillStyle='#ffd166';
       rctx.fillRect(X-2, Z-2, 4, 4);
@@ -3982,20 +3605,6 @@ function drawRadar(){
   // 安全出口
   if(window.EXIT_INFO){ rctx.fillStyle='#3fd48a'; rctx.fillRect(px(EXIT_INFO.x)-2,pz(EXIT_INFO.z)-2,4,4); }
 
-  // 道具点位（墨水=蓝，皮鞋=橙；已捡走的不画）
-  try{
-    for(const it of ITEMS){
-      if(!it || it.taken) continue;
-      const m = it.mesh;
-      if(!m) continue;
-      let wx = m.position.x, wz = m.position.z;
-      try{ if(m.parent){ const v=new THREE.Vector3(); m.getWorldPosition(v); wx=v.x; wz=v.z; } }catch(e){}
-      rctx.fillStyle = (it.kind==='ink') ? '#5c8fe0' : '#e0a24a';
-      rctx.fillRect(px(wx)-2, pz(wz)-2, 4, 4);
-      rctx.strokeStyle = (it.kind==='ink') ? 'rgba(92,143,224,.4)' : 'rgba(224,162,74,.4)';
-      rctx.lineWidth=1; rctx.strokeRect(px(wx)-3.5, pz(wz)-3.5, 7, 7);
-    }
-  }catch(e){}
   // 抽屉柜（灰点）＋ 有钥匙的抽屉（亮黄点）
   try{
     for(const c of CABINETS){
@@ -4151,10 +3760,10 @@ const Sound = (()=>{
     setDrip(fn){ module_drip_hook = fn; },
     setVol(v){ vol=v; if(master) master.gain.value=v*2.8; },
     // 脚步：跑和走音色不同
-    step(run){ noiseHit(run?420:330, 1.3, run?.64:.46, .004, run?.30:.40, 'lowpass');
-      tone(run?72:60, .44, .36, 'sine', run?44:38);      // 体重砸地的低频（加倍）
-      tone(150, .14, .14, 'triangle');
-      if(run) setTimeout(()=>noiseHit(1200,.9,.10,.002,.09,'bandpass'), 30);
+    step(run){ noiseHit(run?420:330, 1.3, run?.32:.23, .004, run?.15:.20, 'lowpass');
+      tone(run?72:60, .22, .18, 'sine', run?44:38);      // 体重砸地的低频
+      tone(150, .07, .07, 'triangle');
+      if(run) setTimeout(()=>noiseHit(1200,.9,.05,.002,.045,'bandpass'), 30);
                tone(run?92:74, .10, .09, 'sine'); },
     // 玩家惨叫（被砍中）
     scream(){
@@ -4316,159 +3925,7 @@ const Sound = (()=>{
     }
   };
 })();
-
-/* ================= 音效系统：按 level.js 的「音效」播放真实 mp3 ================= */
-const SFX = (function(){
-  const CFG = (window.LEVEL_DATA && window.LEVEL_DATA.音效) || {};
-  const DEL = new Set((window.LEVEL_DATA && window.LEVEL_DATA.删除音效) || []);
-  const LIMIT = { breath:1, heart:1, ghostStep:2, step:3, drip:1 };
-  const live = new Map();          // 事件 -> 正在播的 Audio[]
-  const pool = new Map();          // 文件 -> Audio（复用，避免重复 new）
-  let last = null;
-  let master = 1;
-
-  function src(f){ return '素材/音频/' + encodeURIComponent(f); }
-  function audioFor(f){
-    if(pool.has(f)) return pool.get(f);
-    const a = new Audio(src(f));
-    a.preload = 'auto';
-    pool.set(f, a);
-    return a;
-  }
-  function stopEvent(name){
-    const arr = live.get(name) || [];
-    for(const a of arr){ try{ a.pause(); a.currentTime = 0; }catch(e){} }
-    live.set(name, []);
-  }
-  function stopAll(){ for(const k of live.keys()) stopEvent(k); }
-  function play(name){
-    if(DEL.has(name)) return false;
-    const ev = CFG[name];
-    if(!ev || !ev.items || !ev.items.length) return false;
-    const files = ev.items.filter(function(it){ return it.kind==='file' && it.file; });
-    if(!files.length) return false;                       // 纯合成音事件交给老的 Sound
-
-    const lim = LIMIT[name] || 3;
-    const arr = (live.get(name) || []).filter(function(a){ return a && !a.paused && !a.ended; });
-    if(arr.length >= lim) return false;
-
-    const it = ev.random ? files[(Math.random()*files.length)|0] : files[0];
-    const a = audioFor(it.file);
-    try{
-      a.pause(); a.currentTime = 0;
-      const _boost = (name === 'ghostStep') ? 1.9 :
-                     (name === 'doorOpen' || name === 'doorClose') ? 1.25 : 1;   // 开关门再放大 1/4
-      a.volume = Math.min(1, (ev.vol==null?1:ev.vol) * master * _boost);
-      a.loop = false;
-      a.__event = name;
-    }catch(e){}
-
-    // 重复 n 遍
-    const reps = Math.max(1, it.repeat|0 || 1);
-    if(reps > 1){
-      let n = 1;
-      a.onended = function(){
-        if(n < reps){ n++; try{ a.currentTime = 0; a.play().catch(function(){}); }catch(e){} }
-      };
-    } else {
-      a.onended = null;
-    }
-
-    // 到点掐断
-    if(it.dur && it.dur > 0){
-      setTimeout(function(){ try{ a.pause(); }catch(e){} }, it.dur*1000);
-    }
-
-    const p = a.play();
-    if(p && p.catch) p.catch(function(){ /* 文件缺失：静默回落 */ });
-
-    arr.push(a); live.set(name, arr);
-    last = { name:name, file:it.file };
-    return true;
-  }
-
-  // 音乐层：主界面 / 游戏内，loop 循环
-  const music = {};
-  function playMusic(name, on){
-    const ev = CFG[name];
-    if(!ev || !ev.items) return false;
-    const f = (ev.items.find(function(it){ return it.kind==='file'; }) || {}).file;
-    if(!f) return false;
-    if(!on){ if(music[name]){ try{ music[name].pause(); }catch(e){} } return true; }
-    if(!music[name]){
-      const a = new Audio(src(f));
-      a.loop = true; a.preload = 'auto';
-      music[name] = a;
-    }
-    try{
-      music[name].volume = Math.min(1, (ev.vol==null?1:ev.vol));
-      const p = music[name].play();
-      if(p && p.catch) p.catch(function(){});
-    }catch(e){}
-    return true;
-  }
-  function stopMusic(){ for(const k in music){ try{ music[k].pause(); }catch(e){} } }
-
-  return { play:play, stopEvent:stopEvent, stopAll:stopAll, music:playMusic, stopMusic:stopMusic,
-           get last(){ return last; }, setMaster:function(v){ master = v; } };
-})();
-window.SFX = SFX;
-// ===== 胜利音：优先用 level.js 的 victory/win 音频；没有就合成一段上行和弦 =====
-let _WIN_CTX = null;
-function playWin(){
-  try{ if(typeof SFX!=='undefined' && (SFX.play('victory') || SFX.play('win'))) return; }catch(e){}
-  // 没有配置 victory 时，播这首阴森的"幸存"音（低沉嗡鸣 + 三全音）
-  try{
-    if(!window.__WIN_AUDIO){
-      window.__WIN_AUDIO = new Audio('素材/音频/' + encodeURIComponent('胜利-阴森.wav'));
-      window.__WIN_AUDIO.volume = 0.85;
-    }
-    const a = window.__WIN_AUDIO;
-    a.currentTime = 0;
-    const pr = a.play();
-    if(pr && pr.then){ pr.then(function(){ window.__WIN_PLAYED = true; }).catch(function(){}); }
-    if(window.__WIN_PLAYED || !a.error) return;
-  }catch(e){}
-  try{
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if(!AC) return;
-    if(!_WIN_CTX) _WIN_CTX = new AC();
-    const ctx = _WIN_CTX;
-    if(ctx.state === 'suspended') ctx.resume();
-    const t0 = ctx.currentTime;
-    const notes = [392.00, 493.88, 587.33, 783.99];      // G4 B4 D5 G5（整体降纯四度，更低沉）
-    const lp = ctx.createBiquadFilter();                 // 低通：削掉高频，声音更闷
-    lp.type = 'lowpass'; lp.frequency.value = 1800; lp.Q.value = 0.6;
-    lp.connect(ctx.destination);
-    notes.forEach(function(f, i){
-      const o = ctx.createOscillator(), g = ctx.createGain();
-      o.type = 'triangle'; o.frequency.value = f;
-      const st = t0 + i*0.16;
-      g.gain.setValueAtTime(0.0001, st);
-      g.gain.exponentialRampToValueAtTime(0.22, st + 0.03);
-      g.gain.exponentialRampToValueAtTime(0.0001, st + 0.55);
-      o.connect(g); g.connect(lp);
-      o.start(st); o.stop(st + 0.6);
-    });
-  }catch(e){}
-}
-
-
-// 老 Sound 的对应方法改成"优先放真音频，没有文件再回落合成音"
-(function(){
-  const pairs = [['doorOpen','doorOpen'],['creak','doorOpen'],['doorClose','doorClose'],
-                 ['ghostStep','ghostStep'],['heart','heart'],['breath','breath'],
-                 ['slash','slash'],['drip','drip'],['scream','scream']];
-  for(const pr of pairs){
-    const k = pr[0], ev = pr[1];
-    const f = Sound[k];
-    if(typeof f === 'function'){
-      Sound[k] = function(){ if(SFX.play(ev)) return; return f.apply(Sound, arguments); };
-    }
-  }
-})();
-
-// 滴水改由 Drip 控制器统一管理（单次、不重叠）
+Sound.setDrip(()=>Sound.drip());
 
 /* ---------- 12. 行走控制 ---------- */
 const _spawn = SPAWN.player;
@@ -4496,191 +3953,7 @@ addEventListener('keyup',  e=>{keys[e.code]=false;});
 /* —— 体力 + 冲刺开关 —— */
 let   STAM_MAX=CFG.玩家.疾跑上限秒;                    // config.js 可调
 const STAM_REGEN=CFG.玩家.体力回复秒, STAM_DELAY=0.9, WALK_SPD=CFG.玩家.走速, RUN_SPD=CFG.玩家.跑速;
-
-// ===== 心跳：鬼在 12 米内才有，越近越快越响，单音源不重叠 =====
-const Heart = (function(){
-  let a = window.__HEART_AUDIO || null;
-  let playing = false, fadeT = null, cur = 0;
-  const START = 0.0, LOOP_END = 3.30;      // 心跳声2：3.42 秒一段，无缝循环
-  function el(){
-    if(!a){
-      a = new Audio('素材/音频/' + encodeURIComponent('心跳声2-增强.mp3'));
-      a.loop = true; a.preload = 'auto'; a.volume = 0;
-      window.__HEART_AUDIO = a;
-    }
-    return a;
-  }
-  function fade(to, secs, done){
-    const e = el();
-    if(fadeT){ clearInterval(fadeT); fadeT = null; }
-    const steps = Math.max(1, Math.round(secs*1000/40));
-    let i2 = 0; const from = cur;
-    fadeT = setInterval(function(){
-      i2++; cur = from + (to-from)*(i2/steps);
-      try{ e.volume = Math.max(0, Math.min(1, cur)); }catch(err){}
-      if(i2 >= steps){ clearInterval(fadeT); fadeT = null; cur = to; if(done) done(); }
-    }, 40);
-  }
-  function start(){
-    const e = el();
-    if(playing) return;
-    playing = true;
-    try{ if(e.currentTime < START) e.currentTime = START; }catch(err){}
-    const pr = e.play();
-    if(pr && pr.catch) pr.catch(function(){ playing = false; });
-    cur = 0; fade(1.0, 0.3);
-  }
-  function stop(){
-    if(!playing) return;
-    playing = false;
-    fade(0, 0.3, function(){ try{ el().pause(); }catch(err){} });
-  }
-  function update(dt, dist, active){
-    const e = el();
-    const _evH = (window.LEVEL_DATA && LEVEL_DATA.音效 && LEVEL_DATA.音效.heart) || {};
-    const HR = (_evH.范围 !== undefined) ? _evH.范围 : 18;
-    const inRange = active && dist <= HR;
-    if(!inRange){ stop(); return; }
-    if(!playing) start();
-    // 跳过文件里的静音段，只在有鼓点的 1.05~20.2 秒之间循环
-    try{ if(e.currentTime > LOOP_END) e.currentTime = START; }catch(err){}
-    // 越近越快、越响
-    const k = Math.max(0, Math.min(1, (dist - 3) / 15));       // 3m→0，18m→1
-    try{ e.playbackRate = 1.45 - k * 0.45; }catch(err){}       // 3m 1.45x，18m 1.0x
-    try{ e.volume = Math.max(0, Math.min(1, 1.0 - k*0.55)); }catch(err){}
-    cur = e.volume;
-  }
-  return { update:update, get playing(){ return playing; }, _el:el };
-})();
-
-// 心跳的合成低频层：即使 mp3 声音小，也能保证"咚"一下听得见
-let _HEART_CTX = null;
-function heartThump(gain){
-  try{
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if(!AC) return;
-    if(!_HEART_CTX) _HEART_CTX = new AC();
-    const ctx = _HEART_CTX;
-    if(ctx.state === 'suspended') ctx.resume();
-    const t0 = ctx.currentTime;
-    for(const off of [0, 0.16]){
-      const o = ctx.createOscillator(), g = ctx.createGain();
-      o.type = 'sine';
-      o.frequency.setValueAtTime(58, t0+off);
-      o.frequency.exponentialRampToValueAtTime(34, t0+off+0.13);
-      g.gain.setValueAtTime(0.0001, t0+off);
-      g.gain.exponentialRampToValueAtTime(0.55*(gain||1), t0+off+0.012);
-      g.gain.exponentialRampToValueAtTime(0.0001, t0+off+0.18);
-      o.connect(g); g.connect(ctx.destination);
-      o.start(t0+off); o.stop(t0+off+0.20);
-    }
-  }catch(e){}
-}
-// ===== 水滴：只播一次、不重叠、音量减半 =====
-const Drip = (function(){
-  const _evD = (window.LEVEL_DATA && LEVEL_DATA.音效 && LEVEL_DATA.音效.drip) || {};
-  const DRIP_VOL = (_evD.音量 !== undefined) ? _evD.音量 : ((_evD.vol !== undefined) ? _evD.vol : 0.12);
-  const DRIP_GAP = (_evD.间隔 !== undefined) ? _evD.间隔 : 8;
-  let a = window.__DRIP_AUDIO || null, t = DRIP_GAP + Math.random()*4;
-  function el(){
-    if(!a){
-      a = new Audio('素材/音频/' + encodeURIComponent('走廊尽头的水滴上，或者有水管子漏了之后的那个水滴声.mp3'));
-      a.preload = 'auto'; a.volume = DRIP_VOL; window.__DRIP_AUDIO = a;
-    }
-    return a;
-  }
-  function update(dt, active){
-    if(!active) return;
-    t -= dt;
-    if(t <= 0){
-      t = DRIP_GAP + Math.random()*3;
-      const e = el();
-      try{ e.pause(); e.currentTime = 0; e.volume = DRIP_VOL; const pr = e.play(); if(pr && pr.catch) pr.catch(function(){}); }catch(err){}
-    }
-  }
-  return { update:update, force:function(){ t = 0; } };
-})();
-
 let stamina=1, sprintHeld=false, exhausted=false, idleTime=0, lastStamPct=-1;
-// ===== 喘息：只在体力 < 50% 期间发声，渐入 / 渐出，条件结束立即淡出停止 =====
-const Breath = (function(){
-  let a = window.__BREATH_AUDIO || null;      // 全局单例：绝不允许出现第二个喘息声源
-  let playing = false, timer = null, curVol = 0, tgtVol = 0, breathNoiseT = 0;
-  let lastStart = 0, lastUpdate = 0;
-  const _evB = (window.LEVEL_DATA && LEVEL_DATA.音效 && LEVEL_DATA.音效.breath) || {};
-  const BREATH_R = (_evB.范围 !== undefined) ? _evB.范围 : 1.65;   // 编辑器里可调
-  function el(){
-    if(!a){
-      a = new Audio('素材/音频/' + encodeURIComponent('玩家恢复体力时的呼吸声.mp3'));
-      a.loop = true;
-      a.preload = 'auto';
-      a.volume = 0;
-      window.__BREATH_AUDIO = a;
-    }
-    return a;
-  }
-  function ramp(to, secs, done){
-    const e = el();
-    if(timer){ clearInterval(timer); timer = null; }
-    const steps = Math.max(1, Math.round(secs*1000/40));
-    let i = 0;
-    const from = curVol;
-    timer = setInterval(function(){
-      i++;
-      curVol = from + (to - from) * (i/steps);
-      try{ e.volume = Math.max(0, Math.min(1, curVol)); }catch(err){}
-      if(i >= steps){
-        clearInterval(timer); timer = null; curVol = to;
-        if(done) done();
-      }
-    }, 40);
-  }
-  function start(){
-    const e = el();
-    // 已经在响 / 刚启动过 / 元素还在播放 → 一律不再触发（喘气只触发一次）
-    if(playing || !e.paused) return;
-    const now = performance.now();
-    if(now - lastStart < 1500) return;
-    lastStart = now;
-    window.__BREATH_PLAYS = (window.__BREATH_PLAYS||0) + 1;
-    playing = true;
-    try{ e.currentTime = 0; }catch(err){}
-    const pr = e.play();
-    if(pr && pr.catch) pr.catch(function(){ playing = false; });
-    curVol = 0; tgtVol = 0.55;
-    ramp(0.55, 0.35);
-  }
-  function stop(){
-    if(!playing) return;
-    playing = false;
-    const e = el();
-    ramp(0, 0.32, function(){ try{ e.pause(); e.currentTime = 0; }catch(err){} });
-  }
-  function update(stam, active){
-    // 每帧只处理一次（防止同一帧被多个更新点重复调用）
-    const nowMs = performance.now();
-    if(nowMs - lastUpdate < 12) return;
-    lastUpdate = nowMs;
-    if(active === false){ stop(); return; }
-    const want = stam < 0.5;                 // 关键判定：过半才喘，回到一半以上立刻停
-    if(want){
-      if(!playing) start();
-      // 喘息的"传播半径"只有一个身位：1.65 米内才可能被听见，越远越弱
-      breathNoiseT -= 0.016;
-      if(breathNoiseT <= 0){
-        breathNoiseT = 1.0;
-        try{ emitNoise('breath', player.x, player.z, BREATH_R); }catch(e){}
-      }
-      // 体力越低，喘得越响（0.5→0.35，0→0.85）
-      const v = 0.35 + (0.5 - Math.max(0, Math.min(0.5, stam))) / 0.5 * 0.50;
-      if(Math.abs(v - tgtVol) > 0.06){ tgtVol = v; ramp(v, 0.25); }
-    } else {
-      stop();
-    }
-  }
-  return { update:update, stop:stop, get playing(){ return playing; }, get vol(){ return +curVol.toFixed(2); }, _el:el };
-})();
-
 updateItemHud();          // 2.0：道具栏初值
 let crouchHeld=false, EYE_H=1.62;   // 蹲：速度减半、没有脚步声
 // 准心透明度（0–100，默认 25%）
@@ -4733,7 +4006,6 @@ addEventListener('keydown',e=>{
           if(PLAYER_HAS_KEY){
             HUMANS_WON = true;
             try{ Sound.scream && Sound.scream(); }catch(err){}
-            try{ playWin(); }catch(e){}
             showEndScreen('你逃出去了', '带着钥匙从安全门撤离');
           }else{
             toastTip('门已被锁上 · 需要先找到钥匙');
@@ -4762,7 +4034,6 @@ addEventListener('keydown',e=>{
   // F 开关手电
   if(e.code==='KeyF' && !e.repeat){
     flashOn=!flashOn;
-    try{ SFX.play(flashOn ? 'flashlightOn' : 'flashlightOff'); }catch(e){}
     flashTipT=3.0;
     Sound.click();
     if(!flashOn) flash.intensity=0;
@@ -4795,16 +4066,10 @@ const HEAR_R    = 2 * CUBE_SIZE;           // 鬼能听见开关门的半径
 const NOISE_LOG = [];
 
 // 门声事件：返回鬼有没有听见
-function emitNoise(kind, x, z, radius){
+function emitNoise(kind, x, z){
   const d = Math.hypot(ghost.position.x - x, ghost.position.z - z);
-  const R = (radius && radius > 0) ? radius : HEAR_R;
-  // 自定义半径的事件（喘息）：0 米=1.0，1 米=0.5，1.65 米=0，之后听不见
-  let strength = 1;
-  if(radius && radius > 0){
-    strength = Math.max(0, Math.min(1, 1 - (d - 0.35) / 1.30));
-  }
-  const heard = (radius && radius > 0) ? (strength > 0.001) : (d <= R);
-  NOISE_LOG.push({kind, x, z, d, heard, strength:+strength.toFixed(2)});
+  const heard = d <= HEAR_R;
+  NOISE_LOG.push({kind, x, z, d, heard});
   if(NOISE_LOG.length > 40) NOISE_LOG.shift();
   if(heard){ ghost.userData.pulse = 1.0; }   // 鬼听见了：立方体闪红
   window.LAST_NOISE = {kind, d, heard};
@@ -4874,7 +4139,6 @@ function nearestDoor(){
 
   let best=null, bestScore=-1;
   for(const d of DOORS){
-    if(d.kind === 'exit') continue;      // 出口门不是躲藏点
     const dx=d.x-px, dz=d.z-pz;
     const dist=Math.hypot(dx,dz);
     if(dist>2.4) continue;
@@ -5005,26 +4269,18 @@ function updateHide(dt){
       HIDE.on=false; HIDE.hidden=true;
       HIDE.cam=null;                                // ★ 镜头交还，用玩家的位置/朝向
       BODY.root.visible=false;
-      let dp2, md2 = null;
-      if(MAZE){
-        // 迷宫模式：门自己带 rotY，直接算"朝走廊"的法线（pathD 是环廊的，会算反）
-        const rY = HIDE.door.rotY || 0;
-        dp2 = { nx: -Math.sin(rY), nz: -Math.cos(rY) };
-        HIDE.room = null;
-      } else {
-        dp2 = atPath(pathD(HIDE.door.x, HIDE.door.z));
-        md2 = MAP.doors.reduce((a2,b2)=>{
-          const q1=Math.hypot(a2.x-HIDE.door.x, a2.z-HIDE.door.z);
-          const q2=Math.hypot(b2.x-HIDE.door.x, b2.z-HIDE.door.z);
-          return q2<q1?b2:a2;
-        }, MAP.doors[0]);
-      }
+      const dp2=atPath(pathD(HIDE.door.x,HIDE.door.z));
+      const md2 = MAP.doors.reduce((a2,b2)=>{
+        const q1=Math.hypot(a2.x-HIDE.door.x, a2.z-HIDE.door.z);
+        const q2=Math.hypot(b2.x-HIDE.door.x, b2.z-HIDE.door.z);
+        return q2<q1?b2:a2;
+      }, MAP.doors[0]);
       player.x = HIDE.door.x + dp2.nx*0.55;   // 贴近观察窗，看得更宽
       player.z = HIDE.door.z + dp2.nz*0.55;
       // 相机 forward = (-sin yaw, -cos yaw)；要看向走廊（-n 方向）
       player.yaw = Math.atan2(dp2.nx, dp2.nz);
       HIDE.baseYaw = player.yaw;
-      if(!MAZE) HIDE.room = (md2 && md2.box) ? md2.box : null;  // 柜内活动范围
+      HIDE.room = (md2 && md2.box) ? md2.box : null;  // 柜内活动范围
       player.pitch = 0.0;
       if(flashOn){ HIDE.flashBack = true; flashOn = false; flash.intensity = 0; }
       // 补光放到"人与门之间"，只照亮门和窗口，两侧柜壁留暗
@@ -5572,7 +4828,6 @@ function warmupOnce(cb, silent){
 
 
 function startGame(camp){
-  window.__MAZE_REGION = null;      // 出口/柜子都建好了，重新算一次连通区（带出口加权）
   CAMP = camp || CAMP;
   STARTED = true;
   const _ui0 = document.getElementById('ui');
@@ -5582,35 +4837,13 @@ function startGame(camp){
   if(_ma) _ma.style.opacity = '0';
   fadeIntoGame();
   bootMark('startGame');
-  try{
-    if(window.Net && location.search.indexOf('mp=1') >= 0 && !Net.connected){
-      const nm = (new URLSearchParams(location.search)).get('name') || '玩家';
-      Net.connect(nm);
-      const t=setTimeout(()=>{ try{ Net.attach(scene, THREE); }catch(e){} }, 800);
-    }
-  }catch(e){}
-  try{
-    SFX.music('menuMusic', false);
-    const amb = (LEVEL_DATA && LEVEL_DATA.环境底噪) || {};
-    if(amb.on !== false) SFX.music('ambience', true);
-  }catch(e){}
   const it=document.getElementById('items'); if(it) it.style.display='block';
-  try{
-    const R2 = CFG.刷新 || {};
-    const lo = (typeof R2.钥匙最少 === 'number') ? R2.钥匙最少 : ((typeof R2.钥匙数量 === 'number') ? R2.钥匙数量 : 3);
-    const hi = (typeof R2.钥匙最多 === 'number') ? R2.钥匙最多 : lo;
-    const n  = Math.max(1, Math.min(6, lo + Math.floor(Math.random()*(Math.max(lo,hi)-lo+1))));
-    spawnKeys(AI.role === 'ghost' ? n : 1);
-  }catch(e){}
+  try{ spawnKeys(AI.role === 'ghost' ? 3 : 1); }catch(e){}
   const hh=document.getElementById('hud'); if(hh) hh.style.display='';
   Sound.init();
-  if(camp==='human'){ try{ aiGhostInit(); AI.ghostOn = true; }catch(e){ console.warn('aiGhostInit', e); } }
   if(camp==='ghost' && !GV.on) setTimeout(()=>{ if(!GV.on && STARTED && !PAUSED) toggleGhostView(); }, 80);
 }
-$id('btnStart').onclick = ()=>{
-  try{ SFX.music('menuMusic', true); }catch(e){}      // 首次点击后才能出声
-  playMenuIntro(()=>showView('pMode'));
-};
+$id('btnStart').onclick = ()=> playMenuIntro(()=>showView('pMode'));
 $id('pickSingle').onclick = ()=> showView('pCamp');
 $id('pickMulti').onclick  = ()=> toastTip('联机开发中，先玩单人模式');
 // 新开一局：刷新出生点（位置不再沿用上一次退出时的位置）
@@ -5618,25 +4851,6 @@ function respawnPlayer(){
   const sp = pickSpawns();
   player.x = sp.player.x; player.z = sp.player.z; player.y = 0; player.vy = 0;
   player.yaw = Math.atan2(sp.ghost.x - sp.player.x, sp.ghost.z - sp.player.z);
-  if(MAZE){
-    // 面朝最开阔的方向，避免开局贴脸墙
-    const freeAhead = function(a){
-      for(let d=1; d<=7; d+=0.5){
-        const x = player.x + Math.sin(a)*d, z = player.z + Math.cos(a)*d;
-        for(const w of WALLS){
-          if(x > w.x0-0.35 && x < w.x1+0.35 && z > w.z0-0.35 && z < w.z1+0.35) return d;
-        }
-      }
-      return 7;
-    };
-    let best = player.yaw, bd = -1;
-    for(let i=0;i<16;i++){
-      const a = i*Math.PI/8;
-      const d = freeAhead(a);
-      if(d > bd){ bd = d; best = a; }
-    }
-    player.yaw = best;
-  }
   player.pitch = -0.02;
   HIDE.on = false; HIDE.hidden = false; HIDE.cam = null; HIDE.room = null;
   HURT_LV = 0; DEAD = false; HURT = false;
@@ -5982,9 +5196,7 @@ function loop(){
     if(glen > 0){
       const nf=fw/glen, ns=sd/glen;
       // —— 鬼的体力：3 秒冲刺，耗尽后 0.5 秒缓慢减速（像跑完喘气），1 秒回满 ——
-      const _humanSprint = (CFG.玩家 && CFG.玩家.疾跑速度) ? CFG.玩家.疾跑速度 : 5.05;
-      const G_WALK = cfgNum('鬼AI','走路速度',1.80);
-      const G_SPRINT = Math.min(CFG.鬼.速度*cfgNum('鬼AI','冲刺倍率',1.5), _humanSprint - 0.8);   // 永远追不上人类疾跑
+      const G_WALK = cfgNum('鬼AI','走路速度',1.80), G_SPRINT = CFG.鬼.速度*cfgNum('鬼AI','冲刺倍率',1.5);
       if(GV.exhaustT === undefined) GV.exhaustT = 0;
       if(GV.stam === undefined) GV.stam = 1;
       let gspeed;
@@ -5996,10 +5208,10 @@ function loop(){
       } else if(sprintHeld && GV.stam > 0.02 && !GV.gassed){
         gspeed = G_SPRINT;
         GV.stam = Math.max(0, GV.stam - dt/cfgNum('鬼AI','冲刺秒',3));    // 3 秒耗尽
-        if(GV.stam <= 0.02){ GV.exhaustT = cfgNum('鬼AI','力竭减速秒',1.2); GV.gassed = true; } // 力竭减速
+        if(GV.stam <= 0.02){ GV.exhaustT = cfgNum('鬼AI','力竭减速秒',0.5); GV.gassed = true; } // 力竭减速
       } else {
         gspeed = G_WALK;
-        GV.stam = Math.min(1, GV.stam + dt/cfgNum('鬼AI','体力恢复秒',6));  // 恢复要 6 秒，比冲刺长一倍
+        GV.stam = Math.min(1, GV.stam + dt/cfgNum('鬼AI','冲刺秒',3));  // 和冲刺时间一样长
       }
       // 力竭后必须松开 Shift 才能再次冲刺（像人喘完气才跑得动）
       if(GV.gassed && !sprintHeld) GV.gassed = false;
@@ -6435,10 +5647,8 @@ function loop(){
     }
   }
   breathAcc += dt;
-  // 喘息：只跟体力判定，连续播放 + 渐入渐出（不再一下一下地响）
-  try{ Breath.update(stamina, !PAUSED && !GV.on && !DEAD); }catch(e){}
-  try{ Heart.update(dt, Math.hypot(player.x-ghost.position.x, player.z-ghost.position.z), !PAUSED && !GV.on && !DEAD); }catch(e){}
-  try{ Drip.update(dt, !PAUSED); }catch(e){}
+  const bInt = stamina<0.3 ? 1.05 : (running ? 1.75 : 3.4);
+  if(breathAcc > bInt){ breathAcc=0; Sound.breath(stamina<0.3); }
   if(stamina < 0.28){
     heartAcc += dt;
     if(heartAcc > 0.88){ heartAcc=0; Sound.heart(); }
@@ -6510,16 +5720,6 @@ function aiShortest(a, b){
   return diff;
 }
 function aiGhostInit(){
-  // 迷宫模式：把鬼放到真正站得住的地方（避免生成在柜子/墙缝里被卡死）
-  if(MAZE){
-    // 鬼也放在同一片连通区里，且离玩家至少 14 米
-    const gp = mazePickInRegion(14, player.x, player.z) || mazePickInRegion();
-    if(gp){
-      const q = {x:gp.x, y:0, z:gp.z};
-      try{ collide(q); }catch(e){}
-      ghost.position.set(q.x, 0, q.z);
-    }
-  }
   GAI.state='patrol'; GAI.t=0; GAI.wipe=0; GAI.door=null; GAI.doorT=0;
   GAI.d = pathD(ghost.position.x, ghost.position.z);
   GAI.target = (GAI.d + 18) % RING_LEN;
@@ -6803,44 +6003,6 @@ function navFollow(ent, obj, speed, dt){
 
 let AI_CLOCK = 0;
 function aiGhostStep(dt, speed){
-  if(MAZE){
-    if(!NAV.built){ try{ navBuild(); }catch(e){} }
-    GAI.repathT = (GAI.repathT || 0) - dt;
-    const chase = (GAI.state === 'chase');
-    if(!GAI.path || !GAI.path.length || GAI.repathT <= 0){
-      let tx = null, tz = null;
-      if(chase){ tx = player.x; tz = player.z; }
-      else {
-        if(!GAI.wanderTarget ||
-           Math.hypot(GAI.wanderTarget.x - ghost.position.x, GAI.wanderTarget.z - ghost.position.z) < 1.5){
-          const b = window.MAZE_BOUNDS || {x0:-25,x1:25,z0:-20,z1:20};
-          GAI.wanderTarget = null;
-          for(let i=0;i<240;i++){
-            const x = rr(b.x0+1.6, b.x1-1.6), z = rr(b.z0+1.6, b.z1-1.6);
-            if(navWalkableAt(x,z) && Math.hypot(x-ghost.position.x, z-ghost.position.z) > 9){ GAI.wanderTarget = {x:x, z:z}; break; }
-          }
-          // 保底：实在挑不到远处的点，就随便给一个远点，navPath 会吸附到最近可走格
-          if(!GAI.wanderTarget){
-            for(let i=0;i<120;i++){
-              const x = rr(b.x0+1.6, b.x1-1.6), z = rr(b.z0+1.6, b.z1-1.6);
-              if(Math.hypot(x-ghost.position.x, z-ghost.position.z) > 12){ GAI.wanderTarget = {x:x, z:z}; break; }
-            }
-          }
-        }
-        if(GAI.wanderTarget){ tx = GAI.wanderTarget.x; tz = GAI.wanderTarget.z; }
-      }
-      if(tx !== null){
-        const np = navPath(ghost.position.x, ghost.position.z, tx, tz);
-        if(np && np.length) GAI.path = np;
-      }
-      GAI.repathT = chase ? 0.55 : 1.4;
-    }
-    const moved = navFollow(GAI, ghost, speed, dt);
-    if(moved){
-      try{ if(ghost.userData && ghost.userData.body && ghost.userData.body.root) driveWalk(ghost.userData.body.root, ghost, dt); }catch(e){}
-    }
-    return;
-  }
   const r = aiStepPath(GAI, speed, dt);
   if(!r.moved) return;
   ghost.position.set(r.x, r.y || 0, r.z);
@@ -6864,248 +6026,7 @@ function aiBladeWipe(){
   for(const a of gb.userData.arms) a.grp.rotation.x = a.base + (a.side>0 ? sw : sw*0.3);
   if(gb.userData.blade) gb.userData.blade.rotation.x = 1.3 + Math.sin(GAI.wipe*8)*0.12;
 }
-
-// ---------- 迷宫模式：鬼 AI（巡逻 / 警戒 / 追击 / 搜寻 四态） ----------
-function mazePickFarPoint(gx, gz, minD){
-  const b = window.MAZE_BOUNDS || {x0:-25,x1:25,z0:-20,z1:20};
-  let best=null, bd=-1;
-  for(let i=0;i<200;i++){
-    const x = rr(b.x0+1.6,b.x1-1.6), z = rr(b.z0+1.6,b.z1-1.6);
-    if(!navWalkableAt(x,z)) continue;
-    const d = Math.hypot(x-gx,z-gz);
-    if(d > bd && d >= (minD||0)){ bd=d; best={x:x,z:z}; }
-    if(bd > 30) break;
-  }
-  return best;
-}
-function mazePickDoor(){
-  const list = (ROOM_DOORS||[]).filter(function(d){ return !d.open; });
-  if(!list.length) return null;
-  return list[(Math.random()*list.length)|0];
-}
-function mazeSamplesAround(x,z,n){
-  const out=[];
-  for(let i=0;i<60 && out.length<n;i++){
-    const a = Math.random()*Math.PI*2, r = 3.5 + Math.random()*6;
-    const sx = x + Math.cos(a)*r, sz = z + Math.sin(a)*r;
-    if(navWalkableAt(sx,sz)) out.push({x:sx,z:sz});
-  }
-  return out;
-}
-function gsFace(tx,tz,dt){ try{ faceTarget(ghost, tx, tz, 20, dt); }catch(e){} }
-function gsWalk(tx,tz,spd,dt){
-  window.__GS=(window.__GS||0)+1; window.__GS_LAST=[+tx.toFixed(1),+tz.toFixed(1)];
-  GAI.repathT = (GAI.repathT||0) - dt;
-  if(GAI.repathT<=0 || !GAI.path || !GAI.path.length){
-    const np = navPath(ghost.position.x, ghost.position.z, tx, tz);
-    if(np && np.length){ GAI.path = np; }
-    else {
-      // 寻路失败：直接朝目标迈一步（有碰撞兜底），绝不站着不动
-      const dx = tx - ghost.position.x, dz = tz - ghost.position.z;
-      const d = Math.hypot(dx,dz) || 1;
-      const q = { x: ghost.position.x + dx/d*spd*dt, z: ghost.position.z + dz/d*spd*dt, y:0 };
-      try{ collide(q); }catch(e){}
-      ghost.position.set(q.x, 0, q.z);
-      ghost.rotation.y = Math.atan2(dx, dz);
-      GAI.repathT = 0.5;
-      return;
-    }
-    GAI.repathT = 0.45;
-  }
-  navFollow(GAI, ghost, spd, dt);
-  try{ driveWalk(ghost.userData.body.root, ghost, dt); }catch(e){}
-}
-function aiGhostUpdateMaze(dt, distP, canSeeRaw){
-  try{ return aiGhostMazeInner(dt, distP, canSeeRaw); }
-  catch(e){ window.__GAI_ERR2 = e.message + ' @ ' + String((e.stack||'')).split(String.fromCharCode(10))[1]; }
-}
-function aiGhostMazeInner(dt, distP, canSeeRaw){
-  window.__MI = (window.__MI||0)+1;
-  if(!(dt > 0) || dt > 0.5) dt = 1/60;   // 兜底：切后台/掉帧时 dt 可能是 0，会让鬼站着不动
-  window.__DT = dt;
-  if(!GAI.st){
-    GAI.st = { state:'PATROL', t:0, wait:0, lastSeen:null, target:null,
-               samples:[], si:0, lostT:0, heardT:0, noise:null, cool:0 };
-  }
-  const S = GAI.st;
-  S.t += dt;  S.cool = Math.max(0, S.cool - dt);
-  GAI.hitCd = Math.max(0, (GAI.hitCd||0) - dt);
-
-  // ---- 感知：视觉 ----
-  const dx = player.x - ghost.position.x, dz = player.z - ghost.position.z;
-  const dist = Math.hypot(dx, dz);
-  const yaw  = ghost.rotation.y;
-  let ang = Math.atan2(dx, dz) - yaw;
-  while(ang >  Math.PI) ang -= Math.PI*2;
-  while(ang < -Math.PI) ang += Math.PI*2;
-  const FOV_HALF = Math.PI * 0.42;              // ±75°
-  const lit = (typeof flashOn!=='undefined' && flashOn && !HIDE.hidden) ? 1.45 : 1.0;
-  const seeDist = 9.75 * lit;        // 追击判定范围缩小 1/4（13 → 9.75）
-  const see = !HIDE.hidden && dist < seeDist &&
-              (Math.abs(ang) < FOV_HALF || dist < 3.2) &&
-              !losBlocked(ghost.position.x, ghost.position.z, player.x, player.z);
-  if(see){ S.lastSeen = {x:player.x, z:player.z}; S.lostT = 0; }
-  else   { S.lostT += dt; }
-
-  // ---- 感知：听觉 ----
-  let heardAt = null;
-  const lastN = NOISE_LOG.length ? NOISE_LOG[NOISE_LOG.length-1] : null;
-  if(lastN && lastN !== S._lastN){
-    S._lastN = lastN;
-    if(lastN.heard){
-      const st = (lastN.strength === undefined) ? 1 : lastN.strength;
-      // 强度就是"被听见的概率"：贴着（0m）必被发现，1 米一半机会
-      if(Math.random() < st) heardAt = {x:lastN.x, z:lastN.z};
-    }
-  }
-  // 玩家奔跑：自身也在制造噪音
-  if(!GAI._pp){ GAI._pp = {x:player.x, z:player.z}; }
-  const pSpeed = Math.hypot(player.x-GAI._pp.x, player.z-GAI._pp.z) / Math.max(dt,0.0001);
-  GAI._pp.x = player.x; GAI._pp.z = player.z;
-  S.heardT = Math.max(0, S.heardT - dt);
-  if(!heardAt && pSpeed > 3.2 && S.heardT <= 0 && dist < 11 && !HIDE.hidden){
-    heardAt = {x:player.x, z:player.z}; S.heardT = 1.1;
-  }
-
-  // ---- 砍人 ----
-  if(see && dist < 1.6 && GAI.hitCd <= 0){
-    GAI.hitCd = cfgNum('鬼AI','砍人间隔秒',3);
-    GAI.state='wipe'; GAI.wipe=0; GAI.path=null; GAI.pendingSlow=5;
-    S.state='CHASE'; S.lostT=0;
-    try{ applyHit(); }catch(e){}
-    return;
-  }
-  // 擦刀
-  if(GAI.state === 'wipe'){
-    GAI.wipe = (GAI.wipe||0) + dt;
-    try{ aiBladeWipe(); }catch(e){}
-    if(GAI.wipe > 2.4){
-      GAI.wipe = 0; GAI.path = null; GAI.state = 'chase';
-      S.state = see ? 'CHASE' : 'SEARCH';
-      if(GAI.pendingSlow){ GAI.slowT = GAI.pendingSlow; GAI.pendingSlow = 0; }
-    }
-    return;
-  }
-
-  const spd = (GAI.slowT > 0) ? 0.85 : (S.state==='CHASE' ? 4.10 : (S.state==='PATROL' ? 1.80 : 2.30));
-  if(GAI.slowT > 0) GAI.slowT = Math.max(0, GAI.slowT - dt);
-
-  const setState = function(n){
-    if(S.state === n || S.cool > 0) return;
-    S.state = n; S.t = 0; S.cool = 0.35; GAI.path = null; GAI.repathT = 0;
-  };
-
-  // ---- 状态机 ----
-  if(see){ setState('CHASE'); }
-  else if(heardAt && S.state !== 'CHASE'){ S.noise = heardAt; setState('ALERT'); }
-
-  try {
-  switch(S.state){
-    case 'CHASE': {
-      // 看得见就一直追；丢了先去最后看见的位置
-      if(see){
-        gsWalk(player.x, player.z, spd, dt);
-        gsFace(player.x, player.z, dt);
-      } else if(S.lostT > 0.55 || dist > 20){
-        const p = S.lastSeen || {x:player.x, z:player.z};
-        S.target = p; S.state = 'SEARCH'; S.t = 0;
-        S.samples = []; S.si = 0; S.wait = 0;
-      } else {
-        gsWalk(S.lastSeen ? S.lastSeen.x : player.x, S.lastSeen ? S.lastSeen.z : player.z, spd, dt);
-      }
-      break;
-    }
-    case 'ALERT': {
-      const t = S.noise || S.lastSeen || {x:player.x, z:player.z};
-      gsWalk(t.x, t.z, spd, dt);
-      gsFace(t.x, t.z, dt);
-      if(Math.hypot(ghost.position.x-t.x, ghost.position.z-t.z) < 1.8 || S.t > 12){
-        S.target = t; S.samples = []; S.si = 0; S.wait = 0;
-        S.state = 'SEARCH'; S.t = 0;
-      }
-      break;
-    }
-    case 'SEARCH': {
-      // 1) 先去最后的位置，站 2~4 秒
-      if(!S.samples.length && S.si === 0){
-        const t = S.target || S.lastSeen || {x:ghost.position.x, z:ghost.position.z};
-        const d = Math.hypot(ghost.position.x-t.x, ghost.position.z-t.z);
-        if(d > 1.6){ gsWalk(t.x, t.z, spd, dt); gsFace(t.x, t.z, dt); }
-        else {
-          if(S.wait <= 0) S.wait = rr(2.0, 4.0);
-          S.wait -= dt;
-          gsFace(ghost.position.x + Math.sin(S.t*1.7)*3, ghost.position.z + Math.cos(S.t*1.3)*3, dt);
-          if(S.wait <= 0){
-            S.samples = mazeSamplesAround(t.x, t.z, 3 + (Math.random()*3|0));
-            S.si = 0;
-          }
-        }
-        break;
-      }
-      // 2) 依次探查采样点
-      const sp = S.samples[S.si];
-      if(!sp){ S.state = 'PATROL'; S.t = 0; S.samples = []; S.target = null; break; }
-      gsWalk(sp.x, sp.z, spd, dt);
-      gsFace(sp.x, sp.z, dt);
-      if(Math.hypot(ghost.position.x-sp.x, ghost.position.z-sp.z) < 1.5){
-        S.si++;
-        if(S.si >= S.samples.length){
-          S.state = 'PATROL'; S.t = 0; S.samples = []; S.si = 0; S.target = null;
-        }
-      }
-      if(S.t > 26){ S.state = 'PATROL'; S.t = 0; S.samples = []; S.si = 0; }
-      break;
-    }
-    default: {
-      // PATROL：全图跑点，点与点之间停 1~3 秒；偶尔去翻一扇门
-      if(S.wait > 0){
-        S.wait -= dt;
-        break;
-      }
-      if(!S.target || Math.hypot(ghost.position.x-S.target.x, ghost.position.z-S.target.z) < 1.8){
-        S.target = mazePickFarPoint(ghost.position.x, ghost.position.z, 14) ||
-                   {x:ghost.position.x, z:ghost.position.z};
-        if(Math.random() < 0.28){
-          const rd = mazePickDoor();
-          if(rd) S.target = {x:rd.x, z:rd.z, door:rd};
-        }
-        S.wait = rr(1.0, 3.0);
-        GAI.path = null;
-      }
-      if(S.target){
-        gsWalk(S.target.x, S.target.z, spd, dt);
-        gsFace(S.target.x, S.target.z, dt);
-        if(S.target.door && Math.hypot(S.target.door.x-ghost.position.x, S.target.door.z-ghost.position.z) < 2.0){
-          const rd = S.target.door;
-          try{
-            setRoomDoor(rd, true);
-            try{ (Sound.doorOpen||Sound.creak||Sound.click).call(Sound); }catch(e){}
-            setTimeout(function(){ try{ setRoomDoor(rd, false); }catch(e){} }, 2000);
-          }catch(e){}
-          S.target = null;
-        }
-      }
-      break;
-    }
-  }
-
-  }catch(err){ window.__GAI_ERR = err.message + ' @ ' + String(err.stack||'').split(String.fromCharCode(10))[1]; }
-
-  // 卡住自救
-  if(!GAI._mz) GAI._mz = {x:ghost.position.x, z:ghost.position.z, t:0};
-  GAI._mz.t += dt;
-  if(GAI._mz.t > 1.0){
-    if(Math.hypot(ghost.position.x-GAI._mz.x, ghost.position.z-GAI._mz.z) < 0.3){
-      GAI.path = null; GAI.repathT = 0;
-      if(S.state === 'PATROL') S.target = null;
-      // 贴着墙/家具卡住：直接吸附到最近的可走格，别在原地耗
-      try{ if(typeof snapEntityToWalkable === 'function') snapEntityToWalkable(ghost); }catch(e){}
-    }
-    GAI._mz.x = ghost.position.x; GAI._mz.z = ghost.position.z; GAI._mz.t = 0;
-  }
-}
 function aiGhostUpdate(dt){
-  window.__GAI_ENTRY = (window.__GAI_ENTRY||0) + 1;
   // 巡逻/追击路上遇到关着的房间门 → 推开（不然会顶着门站着不动）
   try{
     for(const rd of ROOM_DOORS){
@@ -7118,7 +6039,7 @@ function aiGhostUpdate(dt){
       }
     }
   }catch(e){}
-  if((!AI.ghostOn && !MAZE) || GV.on || DEAD) return;
+  if(!AI.ghostOn || GV.on || DEAD) return;
   if(GAI.lane === undefined){ GAI.lane = 0; GAI.homeLane = 0; GAI.hopY = 0; }
   AI_CLOCK += dt;
 
@@ -7147,7 +6068,6 @@ function aiGhostUpdate(dt){
   const px=player.x, pz=player.z;
   const distP = Math.hypot(px-ghost.position.x, pz-ghost.position.z);
   const canSee = !HIDE.hidden && distP < 13.0;
-  if(MAZE){ window.__GAI_MAZE = (window.__GAI_MAZE||0) + 1; aiGhostUpdateMaze(dt, distP, canSee); return; }
 
   if(GAI.state === 'wipe'){
     GAI.wipe += dt;
@@ -7369,8 +6289,7 @@ function aiSpawnHumans(n){
   for(let i=0;i<n;i++){
     const person = makePerson({cloth: AI_CLOTH[i % AI_CLOTH.length]});
     const d = (i * RING_LEN / n + rr(-2,2) + RING_LEN) % RING_LEN;
-    // 迷宫模式：AI 人类也只放在"可玩连通区"里，免得被关在小房间
-    const p = MAZE ? (mazePickInRegion() || {x:0, z:0}) : atPath(d);
+    const p = atPath(d);
     person.root.position.set(p.x, 0, p.z);
     try{ if(!NAV.built) navBuild(); snapEntityToWalkable(person.root); }catch(e){}
     person.root.traverse(function(o){ if(o.isMesh){ o.castShadow=false; o.receiveShadow=false; } });
@@ -7796,7 +6715,6 @@ function checkGhostVictory(){
   const alive = AI.humans.filter(function(h){ return h.state!=='out' && h.state!=='dead'; });
   if(alive.length > 0) return;
   GHOST_WON = true;
-  try{ playWin(); }catch(e){}
   if(document.pointerLockElement) document.exitPointerLock();
   const t=document.getElementById('winTitle'), hh=document.getElementById('winHint');
   if(t)  t.textContent = '你把所有人都杀了';
@@ -7810,16 +6728,6 @@ function checkGhostVictory(){
 }
 function updateAI(dt){
   if(AI.mode !== 'single') return;
-  // 4 扇出口：把 EXIT_INFO 指到离玩家最近的那扇，提示/撤离判定都跟着它走
-  if(window.EXITS && window.EXITS.length > 1 && !GV.on){
-    let bestX = EXIT_INFO.x, bestZ = EXIT_INFO.z, bd = 1e9;
-    for(const e of window.EXITS){
-      const dd = Math.hypot(player.x - e.x, player.z - e.z);
-      if(dd < bd){ bd = dd; bestX = e.x; bestZ = e.z; }
-    }
-    EXIT_INFO.x = bestX; EXIT_INFO.z = bestZ;
-  }
-  try{ if(window.Net && Net.connected) Net.tick(player); }catch(e){}
   aiGhostUpdate(dt);
   aiHumansUpdate(dt);
   checkGhostVictory();
